@@ -25,9 +25,11 @@ jobs:
           arduino-cli core update-index
           arduino-cli core install esp32:esp32@3.1.1
           arduino-cli lib install "MFRC522@1.4.11" "ArduinoJson@7.2.1"
+          # Tambal bug MFRC522 1.4.11 (bandingkan pointer dengan 0) yang ditolak compiler ESP32 core 3.x
+          sed -i 's/(backLen > 0)/(*backLen > 0)/g' "$HOME/Arduino/libraries/MFRC522/src/MFRC522Extended.cpp"
 
       - name: Compile (ESP32 Dev Module)
-        run: arduino-cli compile --fqbn esp32:esp32:esp32 --export-binaries PantauSiswaRFID
+        run: arduino-cli compile --fqbn esp32:esp32:esp32 --build-property "compiler.cpp.extra_flags=-fpermissive" --export-binaries PantauSiswaRFID
 
       - name: Collect binary
         run: |
