@@ -33,7 +33,7 @@ File merged ditulis ke alamat `0x0`.
 - **esptool:** `esptool.py --chip esp32 --baud 460800 write_flash 0x0 PantauSiswaRFID-esp32-merged.bin`
 
 ## Setup perangkat (sekali per ESP32)
-1. Nyalakan ESP32. Bila belum dikonfigurasi, LED berkedip dan portal setup terbuka.
+1. Nyalakan ESP32. Bila belum dikonfigurasi, LED berkedip dan portal setup terbuka tanpa batas waktu. Serial Monitor (115200) menampilkan banner `firmware v2` dan nama WiFi setup tiap 10 detik.
 2. Di HP, sambungkan ke WiFi **PantauRFID-XXXX**, password `pantau-setup` (ubah di `config.h` sebelum dipakai luas). Halaman setup terbuka otomatis, atau buka `http://192.168.4.1`.
 3. Isi nama dan password WiFi sekolah. Device ID dan Token boleh dikosongkan dulu untuk mode baca UID.
 4. Buka Serial Monitor 115200, tap kartu, salin UID. Daftarkan kartu di portal Admin Sekolah > RFID & Perangkat, lalu tambah perangkat (mode masuk/pulang) dan salin ID serta token **sekali**.
