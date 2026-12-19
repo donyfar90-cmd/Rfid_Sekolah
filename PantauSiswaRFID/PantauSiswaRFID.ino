@@ -82,7 +82,7 @@ String formPage(const String &opts, const String &msg, const String &ssid, const
   if (msg.length()) h += "<div class='e'>" + esc(msg) + "</div>";
   h += "<form method='POST' action='/save'>"
        "<label>Nama WiFi (2,4 GHz)</label><input name='ssid' list='nets' value='" + esc(ssid) + "' required>"
-       "<datalist id='nets'>" + opts + "</datalist>"
+       "<datalist id='nets'>" + opts + "</datalist><small><a href='/rescan'>Cari ulang WiFi</a></small>"
        "<label>Password WiFi</label><input name='pass' type='password' placeholder='" + String(wifiPass.length() ? "kosongkan = tetap yang tersimpan" : "") + "'>"
        "<label>Device ID (UUID dari portal Admin)</label><input name='did' value='" + esc(did) + "' placeholder='kosongkan = mode baca UID saja'>"
        "<label>Device Token (64 hex)</label><input name='tok' type='password' placeholder='" + String(deviceToken.length() ? "kosongkan = tetap yang tersimpan" : "") + "'>"
@@ -91,23 +91,32 @@ String formPage(const String &opts, const String &msg, const String &ssid, const
 }
 
 // ---------- Portal setup ----------
-void runPortal(unsigned long timeoutMs) {
-  WiFi.disconnect(true, false);
-  WiFi.mode(WIFI_STA);
-  delay(100);
+String readUid();
+String buildOpts() {
   int n = WiFi.scanNetworks();
-  String opts;
-  for (int i = 0; i < n && i < 20; i++) opts += "<option value=\"" + esc(WiFi.SSID(i)) + "\">";
+  String o;
+  for (int i = 0; i < n && i < 20; i++) o += "<option value=\"" + esc(WiFi.SSID(i)) + "\">";
   WiFi.scanDelete();
+  return o;
+}
+// timeoutMs = 0 berarti portal aktif tanpa batas waktu sampai disimpan.
+void runPortal(unsigned long timeoutMs) {
+  if (WiFi.getMode() != WIFI_OFF) WiFi.disconnect(true, false);
+  delay(100);
 
   char suffix[5];
   snprintf(suffix, sizeof(suffix), "%04X", (unsigned)((ESP.getEfuseMac() >> 32) & 0xFFFF));
   String apName = String("PantauRFID-") + suffix;
-  WiFi.mode(WIFI_AP);
-  WiFi.softAP(apName.c_str(), SETUP_AP_PASSWORD);
+
+  // Nyalakan AP lebih dulu agar SSID segera muncul, baru pindai WiFi sekitar.
+  WiFi.mode(WIFI_AP_STA);
+  delay(100);
+  bool apOk = WiFi.softAP(apName.c_str(), SETUP_AP_PASSWORD);
+  if (!apOk) { delay(500); apOk = WiFi.softAP(apName.c_str(), SETUP_AP_PASSWORD); }
   IPAddress ip = WiFi.softAPIP();
-  Serial.println("PORTAL SETUP aktif. Sambungkan HP ke WiFi: " + apName + " (password: " SETUP_AP_PASSWORD ")");
-  Serial.println("Lalu buka http://" + ip.toString());
+  Serial.println(apOk ? "AP setup berhasil dinyalakan." : "GAGAL menyalakan AP setup! Cek pasokan daya/USB.");
+  Serial.println("PORTAL SETUP: sambungkan HP ke WiFi " + apName + " (password: " SETUP_AP_PASSWORD "), lalu buka http://" + ip.toString());
+  String opts = buildOpts();
 
   DNSServer dns;
   dns.start(53, "*", ip);
@@ -140,18 +149,32 @@ void runPortal(unsigned long timeoutMs) {
                 "<body style='font-family:sans-serif;padding:24px'><h3>Tersimpan</h3><p>Perangkat restart dan mencoba tersambung ke WiFi.</p></body>");
     saved = true;
   });
+  server.on("/rescan", HTTP_GET, [&]() {
+    opts = buildOpts();
+    server.sendHeader("Location", "http://" + ip.toString() + "/");
+    server.send(302, "text/plain", "");
+  });
   server.onNotFound([&]() {
     server.sendHeader("Location", "http://" + ip.toString() + "/");
     server.send(302, "text/plain", "");
   });
   server.begin();
 
-  unsigned long start = millis(), blinkAt = 0;
+  unsigned long start = millis(), blinkAt = 0, noticeAt = 0;
   bool led = false;
-  while (!saved && millis() - start < timeoutMs) {
+  while (!saved && (timeoutMs == 0 || millis() - start < timeoutMs)) {
     dns.processNextRequest();
     server.handleClient();
     if (millis() - blinkAt > 500) { blinkAt = millis(); led = !led; digitalWrite(STATUS_LED_PIN, led); }
+    if (millis() - noticeAt > 10000) {
+      noticeAt = millis();
+      Serial.println("Portal aktif: WiFi " + apName + " | password " SETUP_AP_PASSWORD " | http://" + ip.toString());
+    }
+    if (reader.PICC_IsNewCardPresent() && reader.PICC_ReadCardSerial()) {
+      String uid = readUid();
+      reader.PICC_HaltA(); reader.PCD_StopCrypto1();
+      if (uid != previousUid || millis() - lastRead > 2500) { previousUid = uid; lastRead = millis(); Serial.println("UID: " + uid); }
+    }
     delay(2);
   }
   if (saved) { delay(1500); ESP.restart(); }
@@ -225,6 +248,9 @@ void sendScan(const String &uid) {
 
 void setup() {
   Serial.begin(115200);
+  delay(1000);
+  Serial.println();
+  Serial.println("=== PantauSiswa RFID firmware v2 (portal setup) ===");
   pinMode(STATUS_LED_PIN, OUTPUT); digitalWrite(STATUS_LED_PIN, LOW);
   pinMode(SETUP_BUTTON_PIN, INPUT_PULLUP);
   SPI.begin(RFID_SCK_PIN, RFID_MISO_PIN, RFID_MOSI_PIN, RFID_SS_PIN);
@@ -232,8 +258,8 @@ void setup() {
   loadConfig();
 
   if (wifiSsid.isEmpty()) {
-    Serial.println("Belum ada konfigurasi WiFi. Membuka portal setup.");
-    runPortal(SETUP_TIMEOUT_MS);
+    Serial.println("Belum ada konfigurasi WiFi. Membuka portal setup (tanpa batas waktu).");
+    runPortal(0);
   } else if (!connectWifi(20000)) {
     Serial.println("Gagal tersambung ke WiFi tersimpan. Membuka portal setup.");
     runPortal(SETUP_TIMEOUT_MS);
