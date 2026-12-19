@@ -1,1 +1,49 @@
+name: Build firmware
 
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - name: Install ESP32 core and libraries
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.1.1
+          arduino-cli lib install "MFRC522@1.4.11" "ArduinoJson@7.2.1"
+
+      - name: Compile (ESP32 Dev Module)
+        run: arduino-cli compile --fqbn esp32:esp32:esp32 --export-binaries PantauSiswaRFID
+
+      - name: Collect binary
+        run: |
+          mkdir -p dist
+          M=$(find PantauSiswaRFID/build -name '*.merged.bin' | head -n1)
+          test -n "$M"
+          cp "$M" dist/PantauSiswaRFID-esp32-merged.bin
+          cd dist && sha256sum *.bin > SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: dist/
+
+      - name: Publish release (hanya untuk tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
